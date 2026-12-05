@@ -138,24 +138,27 @@ Local frames start at 001. See the [format specification](DATA_FORMAT.md).
 
 ## Validate and evaluate
 
-```bash
-python3 prediction_loader.py data/wave_001_reserved/supplement --split public
-python3 prediction_format.py team_predictions.json --dataset data/wave_001_reserved/supplement --split public --output submission.json
-```
+Run `prediction_format.py` to verify submission JSON and
+`prediction_evaluate.py` to score it against labeled data. Give both tools the
+same split and stride. Document 02 and the Student Guide specify stride 1.
+Document 02 §8 describes the earlier helper's ground-truth ID ordering.
+Update that section when publishing version 2, which uses team IDs and
+frame-10 boxes for correspondence under Document 05 §3.1.
+Publish any different window schedule and the official λ before scoring.
+Confirm the missing/invalid FDE policy for tied primary scores. The
+[prediction contract](PREDICTION_FORMAT.md) shows commands for validation data.
 
-The loader creates 10-input/10-target windows only from chunks with at least 20
-frames. All shorter chunks remain available for detection/tracking via their
-annotation files. Use `PredictionDataset(private_release, "test")` for the
-original private test set, or `PredictionDataset(private_release, "extra_test")`
-for the separately reserved additional data. Standardize those private results
-with the matching split name.
+Use split `test` in the private organizer package for official scoring and
+`extra_test` for the separately reserved supplemental holdout.
+`detection_tracking_evaluate.py` computes the Document 04 metrics using the
+[local evaluation layouts](DATA_FORMAT.md#local-detection-and-tracking-evaluation).
+Document 02 prescribes per-image detection and per-chunk tracking outputs.
+Publish the exact submission JSON and packaging conventions to teams.
 
-This repository does not supply final metrics, a scoring server, or a blind
-test-input release. The standardizer checks format and alignment, not scores.
 All exporters refuse existing outputs and validate staged files before making
 the completed folder visible. Source files are preserved. Nearby same-video
-chunks can remain visually similar; these are held-out moments unless whole
-recordings are reserved separately.
+chunks can remain visually similar, so use whole-recording reservations if
+recording independence is needed.
 
 ## Synthetic demo and optional audit
 

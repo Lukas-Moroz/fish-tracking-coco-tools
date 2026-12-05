@@ -151,10 +151,11 @@ from prediction_loader import PredictionDataset
 dataset = PredictionDataset("path/to/supplement", "public")
 ```
 
-A sample includes metadata, fish IDs, ten image paths, observed/future frame
-numbers, and labels shaped `[fish_count][10][2]`. `prediction_input(index)` omits
-coordinate labels; `predict_sample` passes ten encoded images to a team's model
-and validates ten future centers per fish. See the
+A labeled sample includes metadata, ground-truth fish IDs, ten image paths,
+observed/future frame numbers, and labels shaped `[fish_count][10][2]`.
+`prediction_input(index)` returns the window metadata and image paths.
+`predict_sample` passes ten encoded images to the team's model and validates its
+team IDs, frame-10 boxes, and future centers. See the
 [prediction contract](PREDICTION_FORMAT.md).
 
 At stride 1, a chunk provides `max(0, N - 19)` windows. Chunks shorter than 20
@@ -162,3 +163,33 @@ frames validate and remain available for detection/tracking but provide no
 prediction windows. Windows never cross chunks. Organizers can load private
 `test` and `extra_test` separately; neither section is accessible in a shared
 package.
+
+## Local detection and tracking evaluation
+
+Document 02 specifies one JSON output per image for detection and one JSON file
+per chunk for tracking. Its concrete record example describes ground-truth
+annotations. The validation helper uses the following local file layouts.
+
+- Detection uses `<submission-dir>/<chunk_id>/<image_stem>.json` for each frame.
+  Each file contains a JSON list of box objects such as
+  `[{"x": 10, "y": 20, "width": 5, "height": 7}]`.
+- Tracking uses `<submission-dir>/<chunk_id>.json` for each chunk. Each file
+  contains a JSON list of records with `image`, integer `track_id`, and `bbox`
+  as in the annotation example above. Maintain team IDs across the chunk.
+  Extra fields such as `class_id` and `center` are ignored.
+
+An omitted file or omitted tracking frame represents zero submitted boxes for
+the associated frame or chunk. Invalid boxes count as false positives. The
+helper uses the actual image dimensions when checking submitted boxes. Tracking
+allows at most one credited detection per track identity and frame.
+
+```bash
+python3 -m pip install -r tools/requirements-audit.txt
+python3 detection_tracking_evaluate.py detection detections --dataset path/to/participants --split validate
+python3 detection_tracking_evaluate.py tracking tracks --dataset path/to/participants --split validate
+```
+
+Detection pools frame counts at each IoU threshold and averages the eight F1
+scores from 0.50 through 0.85. Tracking finds the best global ID correspondence
+within each chunk using IoU ≥ 0.50 and pools identity counts before calculating
+IDF1. These are the metrics in Document 04.

@@ -8,6 +8,7 @@ from pathlib import Path
 from dataset_common import DatasetError, SPLIT_NAMES, photo_name
 from prediction_format import standardize_predictions
 from prediction_loader import PredictionDataset, predict_sample
+from tests.test_prediction_format import make_track
 from release_dataset import build_release
 from split_dataset import export_chunks
 from tests.test_dataset_utilities import make_source
@@ -75,7 +76,7 @@ class PublicPoolTests(unittest.TestCase):
 
         def predictor(images):
             received.extend(images)
-            return [[[0, 0] for _ in range(10)]]
+            return [make_track(7)]
 
         record = predict_sample(dataset, 0, predictor)
         self.assertEqual(len(received), 10)
@@ -90,7 +91,7 @@ class PublicPoolTests(unittest.TestCase):
         for index in range(len(dataset)):
             inputs = dataset.prediction_input(index)
             inputs.pop("input_images")
-            records.append(dict(inputs, predicted_centers=[[[1, 2]] * 10]))
+            records.append(dict(inputs, tracks=[make_track(7)]))
         result = standardize_predictions(records, dataset)
         self.assertEqual(result["split"], "public")
         self.assertEqual(result["release_id"], "demo")

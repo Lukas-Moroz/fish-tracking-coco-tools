@@ -1,70 +1,52 @@
-# Team prediction contract (version 1)
+# Team prediction contract (version 2)
 
-The task takes **10 consecutive input images** and produces the **next 10
-centerpoints per fish**. Frames are sampled at 30 FPS. Points are `[x, y]` in
-pixels of the released dataset images, with x rightward and y downward from the
-top-left corner. Targets are bounding-box midpoints. Organizer crops apply to
-official prediction images and labels as well as supplemental data. If a model
-resizes or further crops an input, convert its outputs back to the released
-image's coordinates before submission. The manifest records organizer image
-transforms when present.
+For each window, predict the next ten fish centers using ten consecutive
+observed images. Use your own detector and tracker on the observed images.
+Return each team's track ID, its bounding box in the last observed image
+(frame 10 of the window), and its ten future centerpoints.
 
-The established train/validation package retains its original split names.
-Teams can also use a supplemental-only package of code-`4` data. Both official
-test and separately reserved additional holdout data stay private. Code `4`
-describes shared data, not a generic fish identity.
+Frames are sampled at 30 FPS. Coordinates are pixels of the released image,
+with x rightward and y downward from the upper-left corner. Boxes use
+top-left x/y and positive width/height. A center is `[x, y]`. Convert outputs
+back to release coordinates after any resizing or cropping in your model.
+Targets in the labeled dataset are bounding-box midpoints.
 
 ## Model interface
 
 ```python
-import json
-from prediction_loader import PredictionDataset, predict_sample
 from prediction_format import standardize_predictions
+from prediction_loader import PredictionDataset, predict_sample
 
-# A standalone supplemental export uses the public split.
-dataset = PredictionDataset("path/to/supplement", "public")
-# An existing train/validation package uses its corresponding split instead:
-# dataset = PredictionDataset("path/to/participants", "train")
+dataset = PredictionDataset("path/to/participants", "validate", load_labels=False)
+# For a standalone supplemental package, use split="public".
 
 def predictor(images):
-    # Exactly 10 encoded image byte strings, oldest first.
-    # Decode/preprocess and run your team's model here.
-    # Return lists [fish_count][10][2], in the window's track_ids order.
+    # Decode these ten encoded images, oldest first.
+    # Run the team's detector, tracker, and trajectory model on them.
+    # Return a list of track dictionaries as shown below.
     raise NotImplementedError("Connect your team's model here")
 
-# The team's adapter must associate trajectories with the required IDs.
 records = [predict_sample(dataset, i, predictor) for i in range(len(dataset))]
 submission = standardize_predictions(records, dataset)
-with open("submission.json", "x", encoding="utf-8") as stream:
-    json.dump(submission, stream, indent=2, allow_nan=False)
 ```
 
-`predictor(images)` receives image bytes only. The helper supplies no center
-labels or future images to the call. Output order is fish in `track_ids` order,
-future frame number, then `[x, y]`. A two-fish window returns `[2][10][2]`.
-Fish counts may vary between chunks. Convert tensor/array outputs to CPU Python
-lists as needed.
-
-`prediction_input(index)` supplies input paths, chunk ID, fish IDs, and frame
-metadata without coordinate labels. The constructor requires prepared labels
-to validate windows. `dataset[index]` also exposes `observed` / `future` labels
-for training and analysis.
-
-Supplemental chunks can be short. All chunks validate, but only those with at
-least 20 frames supply 10-input/10-target windows: `max(0, N - 19)` at stride 1.
-Windows never cross chunks. Shorter chunks remain available for detection and
-tracking through their images and annotation files.
+`prediction_input(index)` provides observed image paths, the chunk ID, and
+the observed and future frame numbers. The model call receives the ten
+observed image byte strings. `load_labels=False` can use a manifest without
+track IDs or annotation files. Labeled training or validation samples
+remain available with `load_labels=True` (the default). In
+`dataset[index]`, the manifest's label IDs align the `observed` and
+`future` ground-truth arrays for model development.
 
 ## Prediction JSON
 
-A standalone supplemental package produces this public-format envelope:
-
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "release_id": "wave_001_reserved",
   "task": "fish_center_prediction",
   "split": "public",
+  "stride": 1,
   "fps": 30,
   "coordinate_system": "pixels",
   "predictions": [
@@ -72,55 +54,76 @@ A standalone supplemental package produces this public-format envelope:
       "chunk_id": "0104",
       "observed_frames": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
       "future_frames": [11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
-      "track_ids": [104001],
-      "predicted_centers": [
-        [[50, 25], [51, 25], [52, 25], [53, 25], [54, 25],
-         [55, 25], [56, 25], [57, 25], [58, 25], [59, 25]]
+      "tracks": [
+        {
+          "track_id": 7,
+          "frame10_bbox": {"x": 40, "y": 18, "width": 18, "height": 14},
+          "predicted_centers": [
+            [50, 25], [51, 25], [52, 25], [53, 25], [54, 25],
+            [55, 25], [56, 25], [57, 25], [58, 25], [59, 25]
+          ]
+        }
       ]
     }
   ]
 }
 ```
 
-This is one illustrative window. Include all eligible windows in the selected
-package and split, using their actual IDs/frame numbers. The CLI defaults to
-stride 1; Python callers may use an organizer-specified stride consistently.
-The window key is `(chunk_id, observed_frames)`.
+A track ID is any integer unique within its window. Submit as many tracks as
+your model predicts, including an empty list. A window can be omitted. Use
+the actual manifest frame numbers. Release manifests number frames locally
+from 1 and include a `release_id`. Legacy dataset manifests use source frame
+numbers and omit the `release_id`. Dataset manifest and submission schema
+versions are independent. Regenerate version 1 prediction submissions with
+frame-10 boxes from your own detections.
 
-Fish IDs stay constant within a chunk and are not reused elsewhere. Local frame
-numbers start at 1, and future frames must immediately follow the ten inputs.
-`release_id` binds predictions to a version; mismatched versions are rejected.
-Legacy schema-version-1 datasets omit the release ID and use source frame
-numbers.
+The window key is `(chunk_id, observed_frames)`. Windows advance one frame
+at a time by default, as in Document 02 and the Student Guide. A chunk of
+`N` frames yields `max(0, N - 19)` windows at stride 1. Specify the same
+`--stride` when formatting and scoring if organizers publish a different
+stride. Windows stay within their chunk. Chunks shorter than 20 frames
+remain available for detection and tracking.
 
-The standardizer accepts a raw record list or the complete envelope, orders
-windows/fish like the dataset, converts points to JSON floats, and writes the
-shared object:
+The optional formatter accepts the `predictions` array or the full envelope,
+checks frame alignment, unique windows and IDs, box geometry, and ten finite
+points per trajectory. It orders windows by the manifest and tracks by team
+ID. Finite centers outside the image are accepted. It validates before
+writing and refuses existing output files.
 
 ```bash
-python3 prediction_format.py team_predictions.json --dataset path/to/supplement --split public --output submission.json
+python3 prediction_format.py team_predictions.json --dataset path/to/participants --split validate --output submission.json
 ```
 
-File API: `standardize_prediction_file(input_path, output_path, dataset)`.
-In-memory API: `standardize_predictions(records_or_submission, dataset)`.
-Missing, extra, or duplicate windows; wrong frames or IDs; extra fields; wrong
-shapes; and nonfinite/nonnumeric points are errors. Predictions are not padded,
-clipped, or filled from ground truth. Finite points outside the image are
-retained. Existing outputs are refused; validation finishes before writing.
+The Python APIs are `standardize_predictions(data, dataset)` and
+`standardize_prediction_file(input_path, output_path, dataset)`.
 
-## Private evaluation
+## Score on labeled data
 
-Organizers can load the original official test set with
-`PredictionDataset(private_release, "test")` and separately reserved additional
-data with `PredictionDataset(private_release, "extra_test")`. The envelope's
-`split` must match (`test` or `extra_test`). Those sections have filename code
-`3`, but remain distinct in the private manifest and its counts.
+```bash
+python3 prediction_evaluate.py submission.json --dataset path/to/participants --split validate --lambda-pixels 25
+```
 
-Shared exports omit both private sections. A supplemental-only package uses
-`public`, and an existing train/validation package uses its corresponding names.
-Code `4` and public prediction formatting do not define a new official scored
-split or combine the supplemental holdout with the original test set.
+The command uses the illustrative λ of 25 pixels from Document 05. Pass the
+organizer's published λ for official results.
 
-The standardizer validates format/alignment and does not calculate scores.
-Organizers define metrics and submission-portal rules separately. Dataset labels
-retain the [per-chunk format](DATA_FORMAT.md).
+The evaluator establishes one-to-one correspondence at frame 10 using
+IoU ≥ 0.50. It maximizes the match count, then total IoU. For each valid matched
+trajectory it computes mean Euclidean displacement over the ten future frames
+(ADE) and awards `exp(-ADE / λ)`. It averages these scores over all eligible
+ground-truth fish across the selected windows. Unmatched fish, omitted windows,
+and invalid trajectories contribute zero. A matched track with an invalid
+trajectory keeps its frame-10 assignment and receives zero. A track with an
+invalid box cannot match. Unknown or duplicate windows and duplicate track IDs
+are submission errors.
+
+Document 05 ranks tied scores by lower mean final displacement error (FDE)
+across all ground-truth fish. It leaves the FDE for missing or invalid
+predictions unspecified. In those cases the scorer reports `mean_fde` as
+`null`, unless the caller supplies an organizer-approved value in pixels using
+`--missing-fde`. `mean_valid_fde` reports the mean for valid matched fish as a
+diagnostic. In Python, `compare_prediction_results(first, second)` applies the
+primary score and FDE tiebreak when the required values are available.
+
+For official and separately reserved holdout evaluation, use a private labeled
+release with split `test` or `extra_test` respectively. The shared packages
+provide `train` and `validate` or the standalone supplemental `public` split.
