@@ -20,7 +20,29 @@ class DatasetError(ValueError):
 
 
 def is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def box_values(box, image_size=None):
+    """Return pixel (x, y, width, height), or None for an invalid box."""
+    if not isinstance(box, dict):
+        return None
+    values = [box.get(key) for key in ("x", "y", "width", "height")]
+    if not all(is_number(value) for value in values):
+        return None
+    x, y, width, height = map(float, values)
+    right, bottom, area = x + width, y + height, width * height
+    if (x < 0 or y < 0 or right <= x or bottom <= y or area <= 0
+            or not all(map(math.isfinite, (right, bottom, area)))):
+        return None
+    if image_size is not None and (right > image_size[0] or bottom > image_size[1]):
+        return None
+    return x, y, width, height
 
 
 def positive_integer(value, label):

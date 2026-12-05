@@ -19,17 +19,19 @@ class PredictionDataset:
     holdout, or public for a public-pool package.
     Defaults: 10 past, 10 future, stride 1. Public chunks shorter than the complete
     input/target window remain available as labeled data but supply no windows.
+    Set load_labels=False to index a manifest for team inference and formatting.
     This class also works as a map-style dataset for a PyTorch DataLoader with
     an appropriate collate function for variable fish counts.
     """
 
-    def __init__(self, dataset_dir, split, observed=10, future=10, stride=1):
+    def __init__(self, dataset_dir, split, observed=10, future=10, stride=1, *, load_labels=True):
         if split not in PREDICTION_SPLITS:
             raise DatasetError(f"Unknown split: {split}")
         for value, label in ((observed, "Observed length"), (future, "Future length"), (stride, "Stride")):
             positive_integer(value, label)
         self.root = Path(dataset_dir).resolve()
         self.split, self.observed, self.future, self.stride = split, observed, future, stride
+        self.load_labels = load_labels
         self.manifest = load_json(self.root / "manifest.json")
         if not isinstance(self.manifest, dict) or not isinstance(self.manifest.get("chunks"), list):
             raise DatasetError("Manifest must be an object containing a chunks list.")
@@ -93,6 +95,9 @@ class PredictionDataset:
             if not frames or entry["frame_count"] != len(frames):
                 raise DatasetError(f"Incorrect frame count: {entry['chunk_id']}")
             numbers = [f["number"] for f in frames]
+            names = [f["image"] for f in frames]
+            if len(names) != len(set(names)):
+                raise DatasetError(f"Repeated image name: {entry['chunk_id']}")
             if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in numbers):
                 raise DatasetError(f"Invalid frame numbers: {entry['chunk_id']}")
             if numbers != list(range(numbers[0], numbers[0] + len(frames))):
@@ -121,6 +126,10 @@ class PredictionDataset:
                 if key in seen_frames:
                     raise DatasetError(f"Frame reused across chunks: {key}")
                 seen_frames.add(key)
+            if not load_labels:
+                if entry["split"] == split:
+                    self._add_chunk(entry)
+                continue
             track_ids = entry["track_ids"]
             if (not track_ids or not all(isinstance(t, int) and not isinstance(t, bool) and t >= 0 for t in track_ids)
                     or len(track_ids) != len(set(track_ids))):
@@ -135,10 +144,8 @@ class PredictionDataset:
             # are never selected as an official prediction split.
             if entry["split"] != split and entry["split"] not in ("extra", EXTRA_TEST_SECTION):
                 continue
-            names = [frame["image"] for frame in frames]
-            if len(names) != len(set(names)):
-                raise DatasetError(f"Repeated image name: {entry['chunk_id']}")
             positions = {name: {} for name in names}
+            boxes = {name: {} for name in names}
             records = load_json(folder / "annotations.json")
             if not isinstance(records, list):
                 raise DatasetError(f"Annotations must be a list: {entry['chunk_id']}")
@@ -164,6 +171,7 @@ class PredictionDataset:
                         and math.isclose(xy[1], y + height/2, abs_tol=1e-9)):
                     raise DatasetError(f"Center does not match box midpoint: {name}")
                 positions[name][track_id] = xy
+                boxes[name][track_id] = bbox
             for name in names:
                 if set(positions[name]) != set(track_ids):
                     raise DatasetError(f"Fish membership changes inside chunk: {entry['chunk_id']}, {name}")
@@ -173,20 +181,19 @@ class PredictionDataset:
             if entry["split"] != split:
                 continue
             trajectories = [[positions[name][track_id] for name in names] for track_id in track_ids]
-            chunk_index = len(self.chunks)
-            self.chunks.append({"entry": entry, "trajectories": trajectories})
-            for start in range(0, len(frames) - observed - future + 1, stride):
-                self.index.append((chunk_index, start))
+            self._add_chunk(entry, trajectories=trajectories, boxes=boxes)
+
+    def _add_chunk(self, entry, **labels):
+        chunk_index = len(self.chunks)
+        self.chunks.append(dict(entry=entry, **labels))
+        for start in range(0, entry["frame_count"] - self.observed - self.future + 1, self.stride):
+            self.index.append((chunk_index, start))
 
     def __len__(self):
         return len(self.index)
 
-    def prediction_input(self, index):
-        """Return ten ordered image paths and alignment metadata, without labels.
-
-        The competition interface is fixed at 10 input and 10 output frames.
-        The configurable trajectory loader remains available for research.
-        """
+    def window_metadata(self, index):
+        """Return the identity and frame numbers of one 10-input/10-target window."""
         if self.observed != 10 or self.future != 10:
             raise DatasetError("Prediction inputs require observed=10 and future=10.")
         chunk_index, start = self.index[index]
@@ -196,12 +203,20 @@ class PredictionDataset:
             "chunk_id": entry["chunk_id"],
             "observed_frames": [f["number"] for f in frames[start:start + 10]],
             "future_frames": [f["number"] for f in frames[start + 10:start + 20]],
-            "track_ids": entry["track_ids"][:],
-            "input_images": [str(child_path(self.root / entry["path"] / "images", f["image"]))
-                             for f in frames[start:start + 10]],
         }
 
+    def prediction_input(self, index):
+        """Return ten ordered observed image paths and window metadata."""
+        metadata = self.window_metadata(index)
+        chunk_index, start = self.index[index]
+        entry = self.chunks[chunk_index]["entry"]
+        folder = self.root / entry["path"] / "images"
+        images = [str(child_path(folder, frame["image"])) for frame in entry["frames"][start:start + 10]]
+        return dict(metadata, input_images=images)
+
     def __getitem__(self, index):
+        if not self.load_labels:
+            raise DatasetError("Labeled samples require load_labels=True.")
         chunk_index, start = self.index[index]
         chunk = self.chunks[chunk_index]
         entry = chunk["entry"]
@@ -226,17 +241,14 @@ def predict_sample(dataset, index, predictor):
     """Run a team's predictor on exactly ten images and validate its output.
 
     predictor(images) receives ten encoded image byte strings in time order.
-    Decode/preprocess these inside the team's adapter as needed. Return Python
-    lists shaped [fish_count][10][2], in prediction_input(index)['track_ids']
-    order, in pixels of the released image. No centers or future images reach predictor.
-    This utility supplies the interface and validation, not a trained model.
+    Return a list of team tracks with IDs, frame-10 boxes, and ten future
+    centers per track, in pixels of the released image.
     """
-    from prediction_format import validate_centers
+    from prediction_format import validate_tracks
 
     inputs = dataset.prediction_input(index)
     images = [Path(path).read_bytes() for path in inputs.pop("input_images")]
-    centers = validate_centers(predictor(images), len(inputs["track_ids"]))
-    return dict(inputs, predicted_centers=centers)
+    return dict(inputs, tracks=validate_tracks(predictor(images)))
 
 
 def main():

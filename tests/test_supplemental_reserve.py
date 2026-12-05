@@ -8,6 +8,7 @@ from pathlib import Path
 from dataset_common import DatasetError, EXTRA_TEST_SECTION, SPLIT_NAMES, photo_name
 from prediction_format import standardize_predictions
 from prediction_loader import PredictionDataset, predict_sample
+from tests.test_prediction_format import make_track
 from tests.test_public_pool import make_package
 
 
@@ -64,7 +65,7 @@ class SupplementalReserveTests(unittest.TestCase):
         self.assertEqual({s["chunk_id"] for s in dataset}, {"0104"})
         self.assertEqual(dataset[0]["observed_frames"], list(range(1, 11)))
         self.assertEqual(dataset[-1]["future_frames"], list(range(13, 23)))
-        records = [predict_sample(dataset, index, lambda images: [[[0, 0]] * 10])
+        records = [predict_sample(dataset, index, lambda images: [make_track(7)])
                    for index in range(len(dataset))]
         result = standardize_predictions(records, dataset)
         self.assertEqual(result["split"], EXTRA_TEST_SECTION)

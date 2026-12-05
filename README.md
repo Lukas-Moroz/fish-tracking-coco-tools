@@ -60,49 +60,26 @@ python3 prediction_loader.py data/demo_001/participants --split train
 The example contains colored shapes, not real fish. Its training and validation
 splits each provide 21 windows. Outputs must not already exist.
 
-## Use a team's model
+## Predict and score on validation data
 
-```python
-from prediction_loader import PredictionDataset, predict_sample
-
-dataset = PredictionDataset("data/demo_001/participants", "train")
-# For a standalone supplemental package instead:
-# dataset = PredictionDataset("path/to/supplement", "public")
-
-sample = dataset[0]
-images = sample["input_images"]  # Ten image paths in time order
-targets = sample["future"]       # Labels: [fish_count][10][2]
-fish_ids = sample["track_ids"]   # Required trajectory order
-
-# Connect your team's predictor(images) before calling:
-# record = predict_sample(dataset, 0, predictor)
-```
-
-`predict_sample` passes exactly ten encoded image byte strings to
-`predictor(images)`. Your adapter decodes them and returns Python lists shaped
-`[fish_count][10][2]`, in the window's `track_ids` order. Its output is the next
-ten `[x, y]` centers per fish. The call supplies no center labels or future
-images. `prediction_input(index)` provides paths and alignment metadata.
-
-A chunk with `N` frames provides `max(0, N - 19)` prediction windows at stride 1.
-Windows never cross chunks. Chunks shorter than 20 frames remain available for
-detection/tracking through their images and annotation JSON, but supply no
-10-input/10-target windows. Fish counts may vary between chunks. Coordinates
-always use pixels of the released images.
-
-## Standardize prediction JSON
-
-Save your prediction records as a JSON list, then validate the matching package
-and split. For a supplemental-only package:
+Use `PredictionDataset(..., load_labels=False)` with `predict_sample` to pass
+ten observed images to your model. Return each team's integer track ID,
+frame-10 bounding box, and ten future `[x, y]` centers per detected fish.
+Labeled training samples are available through `dataset[index]` when the
+loader uses its default `load_labels=True`.
 
 ```bash
-python3 prediction_format.py team_predictions.json --dataset path/to/supplement --split public --output submission.json
+python3 prediction_format.py team_predictions.json --dataset data/demo_001/participants --split validate --output submission.json
+python3 prediction_evaluate.py submission.json --dataset data/demo_001/participants --split validate --lambda-pixels 25
 ```
 
-The standardizer checks complete window coverage, frames, fish IDs, trajectory
-shape, and finite points. It includes the dataset release ID. See the
-[prediction contract](docs/PREDICTION_FORMAT.md) for the API. Organizers define
-metrics and evaluate reserved data separately.
+Version 2 predictions can omit fish or windows. The evaluator awards zero
+for those fish and keeps them in the denominator. The examples use stride 1
+and the illustrative λ of 25 pixels. See the [prediction contract](docs/PREDICTION_FORMAT.md)
+for the schema, window configuration, and FDE tiebreak.
+
+For detection mean F1 and tracking IDF1, see the local evaluation layouts in
+the [data format guide](docs/DATA_FORMAT.md#local-detection-and-tracking-evaluation).
 
 ## Prepare and grow the dataset
 

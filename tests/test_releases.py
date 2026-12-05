@@ -8,6 +8,7 @@ from unittest.mock import patch
 from dataset_common import DatasetError, photo_name
 from prediction_format import standardize_predictions
 from prediction_loader import PredictionDataset, predict_sample
+from tests.test_prediction_format import make_track
 from release_dataset import build_release, export_participant_package
 from split_dataset import export_chunks
 from tests.test_dataset_utilities import make_source
@@ -90,7 +91,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_submission_is_bound_to_release_and_uses_only_ten_images(self):
         dataset = PredictionDataset(self.private, "train")
-        records = [predict_sample(dataset, i, lambda images: [[[0, 0]] * 10 for _ in range(2)])
+        records = [predict_sample(dataset, i, lambda images: [make_track(7), make_track(12)])
                    for i in range(len(dataset))]
         result = standardize_predictions(records, dataset)
         self.assertEqual(result["release_id"], "wave_001")
