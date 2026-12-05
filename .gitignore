@@ -1,26 +1,57 @@
-# Source data, generated datasets, and organizer-only outputs
+# Real competition data is distributed to teams on the shared Google Drive.
+# Nothing below may be committed: source data, releases, private holdouts,
+# organizer audits, or any copy of a participant package.
 /data/
-/competition_dataset/
+/competition_dataset*/
+/supplement*/
+/participants/
+/private/
+/prepared/
 /annotation_audit/
 /train/
 /valid/
 /validate/
 /test/
+/public/
+/extra/
+
+# Label, manifest, and media files anywhere in the tree ...
+annotations.json
+manifest.json
 *.coco.json
 fish_tracking_annotations.json
 *.jsonl
 *.zip
+*.tar
+*.tar.gz
+*.7z
 *.jpg
 *.jpeg
 *.png
 *.mp4
+*.mov
+*.avi
 
-# The only committed images are the bundled synthetic example.
+# ... except the bundled synthetic example, which contains no real fish.
+!/examples/dataset/manifest.json
+!/examples/dataset/**/annotations.json
 !/examples/dataset/**/*.png
 
-# Python and operating-system files
+# Model weights and team outputs
+*.pt
+*.pth
+*.ckpt
+*.onnx
+submission*.json
+
+# Python, editor, and operating-system files
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_cache/
+*.egg-info/
+*.code-workspace
+.vscode/
+.idea/
 .DS_Store
