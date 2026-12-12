@@ -140,7 +140,7 @@ def _image_size(path):
     try:
         from PIL import Image
     except ImportError as error:
-        raise DatasetError("Install Pillow with python3 -m pip install -r tools/requirements-audit.txt.") from error
+        raise DatasetError("Install Pillow with python3 -m pip install -r requirements.txt.") from error
     with Image.open(path) as image:
         return image.size
 

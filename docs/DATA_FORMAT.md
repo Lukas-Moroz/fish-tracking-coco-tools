@@ -184,7 +184,7 @@ helper uses the actual image dimensions when checking submitted boxes. Tracking
 allows at most one credited detection per track identity and frame.
 
 ```bash
-python3 -m pip install -r tools/requirements-audit.txt
+python3 -m pip install -r requirements.txt
 python3 detection_tracking_evaluate.py detection detections --dataset path/to/participants --split validate
 python3 detection_tracking_evaluate.py tracking tracks --dataset path/to/participants --split validate
 ```

@@ -98,6 +98,7 @@ See [organizer commands](docs/ORGANIZERS.md) and the
 python3 -m unittest discover -s tests -v
 ```
 
-The optional source annotation audit in `tools/` needs Pillow; the competition
-helpers do not. Code and dataset licenses are separate; a code license has not
-yet been selected for this repository.
+Detection and tracking scoring need Pillow; install it with
+`python3 -m pip install -r requirements.txt`. The other competition helpers use
+only the standard library. Code and dataset licenses are separate; a code
+license has not yet been selected for this repository.
